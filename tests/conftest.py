@@ -14,6 +14,28 @@ from app.emissao import ServicoEmissao  # noqa: E402
 from app.repositorio import Repositorio  # noqa: E402
 from app.sefin import SefinSimulada  # noqa: E402
 
+
+# Rodar a suíte num Postgres local (o mesmo SQL do Neon):
+#   EMITTA_TESTE_PG_URL=postgresql://postgres@127.0.0.1:5433/postgres python3 -m pytest
+# Cada Repositorio(":memory:") ganha um banco vazio.
+if os.getenv("EMITTA_TESTE_PG_URL"):
+    from app import banco  # noqa: E402
+    from tests import pg_local  # noqa: E402
+
+    _url_pg = os.environ["EMITTA_TESTE_PG_URL"]
+    _abrir_original = banco.abrir
+    banco.ConexaoPostgres.conectar = staticmethod(pg_local.connect)
+
+    def _abrir_teste(destino):
+        if str(destino) == ":memory:":
+            limpar = pg_local.connect(_url_pg)
+            limpar.cursor().execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+            limpar.close()
+            destino = _url_pg
+        return _abrir_original(destino)
+
+    banco.abrir = _abrir_teste
+
 FUSO = timezone(timedelta(hours=-3))
 CNPJ_PRESTADOR = "11222333000181"  # CNPJ de exemplo com dígitos válidos
 CNPJ_TOMADOR = "11444777000161"

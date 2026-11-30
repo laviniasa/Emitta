@@ -16,6 +16,7 @@ import base64
 import gzip
 import random
 import tempfile
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -88,6 +89,7 @@ class SefinSimulada:
         self.cair_depois_de_autorizar = False
         self.enviados: list[bytes] = []
         self.autorizadas: dict[str, str] = {}  # id da DPS -> chave
+        self.sequencia: dict[str, int] = {}    # número da NFS-e por inscrição (como o governo faz)
 
     @staticmethod
     def _id_dps(xml_assinado: bytes) -> str:
@@ -102,13 +104,22 @@ class SefinSimulada:
         id_dps = self._id_dps(xml_assinado)
         if id_dps in self.autorizadas:  # o governo recusa DPS repetida
             return RespostaSefin(sucesso=False, mensagens=["E0014 DPS já convertida em NFS-e"])
-        chave = "".join(random.choice("0123456789") for _ in range(50))
+        chave = self._chave(id_dps)
         self.autorizadas[id_dps] = chave
         if self.cair_depois_de_autorizar:
             self.cair_depois_de_autorizar = False
             raise SemResposta("Simulação: a resposta da prefeitura se perdeu.")
         xml = f"<NFSe simulada='true'><chNFSe>{chave}</chNFSe></NFSe>"
         return RespostaSefin(sucesso=True, chave_acesso=chave, xml=xml)
+
+    def _chave(self, id_dps: str) -> str:
+        """Chave no formato real: município(7) ambGer(1) tpInsc(1) inscrição(14) nNFSe(13) AAMM(4)
+        código(9) DV(1). Assim o número da nota na simulação é 1, 2, 3... como na produção."""
+        municipio, tp_insc, inscricao = id_dps[3:10], id_dps[10:11], id_dps[11:25]
+        numero = self.sequencia.get(inscricao, 0) + 1
+        self.sequencia[inscricao] = numero
+        aleatorio = "".join(random.choice("0123456789") for _ in range(10))
+        return f"{municipio}2{tp_insc}{inscricao}{numero:013d}{datetime.now():%y%m}{aleatorio}"
 
     def consultar_dps(self, id_dps, cert):
         chave = self.autorizadas.get(id_dps)

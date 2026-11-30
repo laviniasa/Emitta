@@ -190,12 +190,20 @@
         guiasPendentes().length ? el("span", { class: "menu-bolinha", "aria-label": `${guiasPendentes().length} para pagar` }, String(guiasPendentes().length)) : null),
       "Impostos"),
       item("ajuda", "Ajuda", "balao", () => ajuda.abrir()),
+      // no computador o menu tem espaço: "Trazer nota" fica aqui (no celular, o link está no Início)
+      el("button", { type: "button", class: "so-computador", "aria-current": atual === "trazer" ? "page" : null, onclick: abrirTrazer },
+        icone("documento", 22), "Trazer nota"),
       estado.eu.papel === "contador"
         ? item("painel", "Voltar ao painel", "voltar", () => { location.href = "/escritorio"; })
         : estado.eu.papel === "autonomo"
         ? item("ajustes", "Ajustes", "engrenagem", () => { location.href = "/escritorio"; })
         : item("sair", "Sair", "sair", () => { if (window.confirm("Sair do EmitHub neste aparelho?")) sair(); }),
     );
+  }
+
+  function abrirTrazer() {
+    estado.trazer = { modo: "chave", chave: "", xml: null, arquivo: "" };
+    ir("trazer");
   }
 
   function itemNota(n) {
@@ -569,8 +577,7 @@
           ...(estado.notas.length
             ? estado.notas.slice(0, 20).map(itemNota)
             : [el("div", { class: "card vazio" }, "Você ainda não emitiu nenhuma nota.")]),
-          el("button", { class: "botao botao-texto", type: "button", style: "align-self:center",
-            onclick: () => { estado.trazer = { modo: "chave", chave: "", xml: null, arquivo: "" }; ir("trazer"); } },
+          el("button", { class: "botao botao-texto so-celular", type: "button", style: "align-self:center", onclick: abrirTrazer },
             icone("documento", 18), "Trazer uma nota emitida em outro sistema"),
         ),
         menu("inicio"),
@@ -621,10 +628,12 @@
         const i = v * parseFloat(estado.empresa.aliquota_iss) / 100;
         // no Simples (MEI ou ME/EPP) o ISS vem unificado no DAS: não aparece separado
         const issSeparado = estado.empresa.opcao_simples === "1" || f.iss_retido;
-        $totais.replaceChildren(
+        // replaceChildren escreveria "false" na tela: só entram as linhas que existem
+        $totais.replaceChildren(...[
           issSeparado && el("div", { class: "linha", style: "color:var(--texto-2)" },
             el("span", {}, `ISS ${estado.empresa.aliquota_iss.replace(".", ",")}% (${estado.eu.papel === "autonomo" ? "dos seus ajustes" : "definido pelo contador"})`), el("span", {}, dinheiro(i))),
-          el("div", { class: "linha total" }, el("span", {}, "Total da nota"), el("span", {}, dinheiro(v))));
+          el("div", { class: "linha total" }, el("span", {}, "Total da nota"), el("span", {}, dinheiro(v))),
+        ].filter(Boolean));
       }
       atualizarTotais();
 

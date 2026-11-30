@@ -27,7 +27,7 @@ INICIO_NT009_PRODUCAO = date(2026, 12, 1)
 @dataclass(frozen=True)
 class Config:
     ambiente: str
-    banco: Path
+    banco: Path | str  # arquivo SQLite ou URL postgresql:// (Neon)
     pasta_certificados: Path
     pasta_xsd: Path | None
     versao_aplicativo: str = "Emitta-0.1"
@@ -71,7 +71,8 @@ def carregar_config() -> Config:
     xsd = os.getenv("NFSE_PASTA_XSD")
     return Config(
         ambiente=ambiente,
-        banco=Path(os.getenv("NFSE_BANCO", "dados/emissor.db")),
+        # DATABASE_URL (Postgres/Neon) guarda os dados de forma permanente; sem ela, arquivo SQLite local.
+        banco=os.getenv("DATABASE_URL") or Path(os.getenv("NFSE_BANCO", "dados/emissor.db")),
         pasta_certificados=Path(os.getenv("NFSE_PASTA_CERTIFICADOS", "certificados")),
         pasta_xsd=Path(xsd) if xsd else Path(__file__).parent / "xsd",  # XSD oficial v1.01 junto do app
     )

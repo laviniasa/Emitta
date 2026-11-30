@@ -1,15 +1,16 @@
-"""Acesso ao banco SQLite (biblioteca padrão do Python, sem ORM)."""
+"""Acesso ao banco (SQLite no computador e nos testes, Postgres/Neon em produção), sem ORM."""
 
 from __future__ import annotations
 
 import re
 
 import functools
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+from . import banco
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS clientes (
@@ -322,13 +323,14 @@ def _com_trava(classe):
 @_com_trava
 class Repositorio:
     def __init__(self, caminho: Path | str):
-        if str(caminho) != ":memory:":
-            Path(caminho).parent.mkdir(parents=True, exist_ok=True)
+        """`caminho`: arquivo SQLite, ":memory:" ou uma URL postgresql:// (Neon)."""
+        destino = str(caminho)
+        if destino != ":memory:" and "://" not in destino:
+            Path(destino).parent.mkdir(parents=True, exist_ok=True)
         self._trava = threading.RLock()
-        self.con = sqlite3.connect(str(caminho), check_same_thread=False)
-        self.con.row_factory = sqlite3.Row
-        self.con.execute("PRAGMA foreign_keys = ON")
-        self.con.executescript(ESQUEMA)
+        self.con = banco.abrir(destino)
+        self.postgres = self.con.dialeto == "postgres"
+        self.con.executescript(banco.esquema_postgres(ESQUEMA) if self.postgres else ESQUEMA)
         self._migrar()
 
     # Colunas acrescentadas depois da primeira versão (bancos já existentes).
@@ -351,6 +353,14 @@ class Repositorio:
     }
 
     def _migrar(self) -> None:
+        if self.postgres:
+            with self.con:
+                for tabela, colunas in self._COLUNAS_NOVAS.items():
+                    for nome, tipo in colunas.items():
+                        self.con.execute(f"ALTER TABLE {tabela} ADD COLUMN IF NOT EXISTS {nome} {tipo.replace('BLOB', 'BYTEA')}")
+                self.con.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS notas_chave_envio ON notas (cliente_id, chave_envio)")
+            return
         with self.con:
             for tabela, colunas in self._COLUNAS_NOVAS.items():
                 existentes = {l[1] for l in self.con.execute(f"PRAGMA table_info({tabela})")}
@@ -617,7 +627,7 @@ class Repositorio:
                 (cliente_id, f"{ano:04d}")):
             meses[r["mes"]][0] += r["q"]; meses[r["mes"]][1] += r["v"] or 0
         for r in self.con.execute(
-            f"SELECT CAST(substr(data, 6, 2) AS INTEGER) AS mes, COUNT(*) AS q, SUM(valor_centavos) AS v FROM ({self._EXTERNAS_VALIDAS})"
+            f"SELECT CAST(substr(data, 6, 2) AS INTEGER) AS mes, COUNT(*) AS q, SUM(valor_centavos) AS v FROM ({self._EXTERNAS_VALIDAS}) x"
             " WHERE cliente_id = ? AND substr(data, 1, 4) = ? GROUP BY mes", (cliente_id, f"{ano:04d}")):
             meses[r["mes"]][0] += r["q"]; meses[r["mes"]][1] += r["v"] or 0; meses[r["mes"]][2] += r["q"]
         return [{"mes": m, "notas": q, "valor_centavos": v, "importadas": i} for m, (q, v, i) in meses.items()]
@@ -659,9 +669,12 @@ class Repositorio:
     def clientes_das_notas_externas(self, cliente_id: int, limite: int = 30) -> list[dict]:
         """Último registro de cada tomador das notas importadas (mais recentes primeiro)."""
         return [dict(l) for l in self.con.execute(
-            "SELECT tomador_documento AS documento, tomador_nome AS nome, valor_centavos, codigo_servico, descricao, MAX(data) AS data"
-            " FROM notas_externas WHERE cliente_id = ? AND tomador_documento IS NOT NULL AND tomador_documento != ''"
-            " GROUP BY tomador_documento ORDER BY data DESC LIMIT ?", (cliente_id, limite))]
+            "SELECT e.tomador_documento AS documento, e.tomador_nome AS nome, e.valor_centavos, e.codigo_servico,"
+            " e.descricao, e.data FROM notas_externas e"
+            " WHERE e.cliente_id = ? AND e.tomador_documento IS NOT NULL AND e.tomador_documento != ''"
+            " AND e.id = (SELECT e2.id FROM notas_externas e2 WHERE e2.cliente_id = e.cliente_id"
+            " AND e2.tomador_documento = e.tomador_documento ORDER BY e2.data DESC, e2.id DESC LIMIT 1)"
+            " ORDER BY e.data DESC LIMIT ?", (cliente_id, limite))]
 
     def definir_abertura(self, cliente_id: int, abertura: str) -> None:
         with self.con:
@@ -688,8 +701,9 @@ class Repositorio:
 
     def avancar_nsu(self, cliente_id: int, nsu: int) -> None:
         with self.con:
-            self.con.execute("UPDATE clientes SET adn_ult_nsu = MAX(adn_ult_nsu, ?), adn_buscado_em = ? WHERE id = ?",
-                             (nsu, datetime.now().astimezone().isoformat(), cliente_id))
+            self.con.execute("UPDATE clientes SET adn_ult_nsu = CASE WHEN adn_ult_nsu > ? THEN adn_ult_nsu ELSE ? END,"
+                             " adn_buscado_em = ? WHERE id = ?",
+                             (nsu, nsu, datetime.now().astimezone().isoformat(), cliente_id))
 
     def notas_recebidas(self, cliente_id: int, mes: str | None = None) -> list[dict]:
         sql = ("SELECT id, nsu, chave, numero, emitida_em, emitente_documento, emitente_nome, descricao,"
@@ -798,7 +812,7 @@ class Repositorio:
         return Usuario(**dict(linha)) if linha else None
 
     def buscar_usuario_por_email(self, email: str) -> Usuario | None:
-        linha = self.con.execute("SELECT * FROM usuarios WHERE email = ?", (email,)).fetchone()
+        linha = self.con.execute("SELECT * FROM usuarios WHERE lower(email) = lower(?)", (email,)).fetchone()
         return Usuario(**dict(linha)) if linha else None
 
     def apagar_usuario(self, usuario_id: int) -> None:
