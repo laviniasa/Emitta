@@ -544,6 +544,8 @@ def test_pagina_nao_encontrada(app, anonimo):
 
 
 def test_previa_ao_compartilhar(anonimo):
-    html = anonimo.get("/").text
-    assert 'property="og:image" content="https://emitta.onrender.com/static/site/img/compartilhar.jpg?v=59"' in html
+    # a imagem da prévia sai do mesmo endereço em que o link foi aberto
+    html = anonimo.get("/", headers={"host": "emithub.onrender.com"}).text
+    assert 'property="og:image" content="https://emithub.onrender.com/static/site/img/compartilhar.jpg?v=59"' in html
+    assert "__ORIGEM__" not in anonimo.get("/ajuda").text
     assert anonimo.get("/static/site/img/compartilhar.jpg").status_code == 200

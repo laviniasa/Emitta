@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response as RespostaBruta
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response as RespostaBruta
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -339,7 +339,7 @@ def criar_app(
             return JSONResponse({"detail": {
                 "codigo": "pagina_desatualizada",
                 "mensagem": "Esta página do EmitHub está desatualizada. Feche esta aba e abra "
-                            "emitta.onrender.com/entrar numa aba nova.",
+                            f"{request.url.netloc}/entrar numa aba nova.",
             }}, 403)
         resposta = await call_next(request)
         resposta.headers["X-Content-Type-Options"] = "nosniff"
@@ -434,8 +434,13 @@ def criar_app(
 
     app.mount("/static", StaticFiles(directory=PASTA_WEB), name="static")
 
-    def pagina(nome: str):
+    def pagina(nome: str, request: Request | None = None):
         # no-store: o navegador nunca guarda a página, então sempre pega a versão atual.
+        if request is not None:
+            # Prévia do link (WhatsApp, LinkedIn...): a imagem e o endereço saem do mesmo
+            # domínio que a pessoa compartilhou (emithub.onrender.com, emitthub.com.br...).
+            html = (PASTA_WEB / nome).read_text(encoding="utf-8").replace("__ORIGEM__", f"https://{request.url.netloc}")
+            return HTMLResponse(html, headers={"Cache-Control": "no-store"})
         return FileResponse(PASTA_WEB / nome, headers={"Cache-Control": "no-store"})
 
     # Endereço que não existe, aberto no navegador: página com a cara do EmitHub (status 404).
@@ -451,8 +456,8 @@ def criar_app(
         return JSONResponse({"detail": erro.detail}, status_code=erro.status_code, headers=getattr(erro, "headers", None))
 
     @app.get("/", include_in_schema=False)
-    def pagina_inicial():
-        return pagina("index.html")
+    def pagina_inicial(request: Request):
+        return pagina("index.html", request)
 
     def veio_de_fora(request: Request) -> bool:
         # Link aberto de fora (WhatsApp, Instagram, digitado): sem endereço de volta
@@ -468,7 +473,7 @@ def criar_app(
         # Quem chega por um link de fora vê primeiro a página que explica o EmitHub.
         if veio_de_fora(request):
             return RedirectResponse("/", 307, headers={"Cache-Control": "no-store"})
-        resposta = pagina("entrar.html")
+        resposta = pagina("entrar.html", request)
         # Manda o navegador apagar cópias antigas do site guardadas no aparelho
         # (versões de antes do login ficavam presas no cache de alguns celulares).
         resposta.headers["Clear-Site-Data"] = '"cache"'
@@ -492,8 +497,8 @@ def criar_app(
         return FileResponse(PASTA_WEB / "abrir.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/ajuda", include_in_schema=False)
-    def pagina_ajuda():
-        return pagina("ajuda.html")
+    def pagina_ajuda(request: Request):
+        return pagina("ajuda.html", request)
 
     @app.get("/termos", include_in_schema=False)
     def pagina_termos():
