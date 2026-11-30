@@ -7,7 +7,7 @@ lxml==6.1.3
 cryptography==50.0.2
 requests==2.34.2
 reportlab==5.1.0
-psycopg[binary]==3.2.3   # Postgres (Neon), usado quando existe DATABASE_URL
+psycopg[binary]==3.3.9   # Postgres (Neon), usado quando existe DATABASE_URL
 
 # testes
 pytest==9.2.0
